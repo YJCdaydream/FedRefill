@@ -4,7 +4,8 @@ from torchvision.transforms import transforms
 from options import args_parser
 from Dataset.dataset import (
     classify_label, show_clients_data_distribution,
-    Indices2Dataset_labeled, Indices2Dataset_unlabeled_fixmatch, partition_train
+    Indices2Dataset_labeled, Indices2Dataset_labeled_dual_augment, 
+    Indices2Dataset_unlabeled_fixmatch, partition_train
 )
 from Dataset.sample_dirichlet import clients_indices, clients_indices_homo
 import numpy as np
@@ -113,9 +114,8 @@ def fixmatch(args):
         exit(1)
 
     print(
-        'local_module:{local_module}\n'
+        'dataset:{local_module}\n'
         'dataset:{dataset}\n'
-        'Learn_lr:{lr_local_training}\n'
         'num_classes:{num_classes}\n'
         'num_labeled:{num_labeled}\n'
         'non_iid:{alpha}\n'
@@ -124,7 +124,6 @@ def fixmatch(args):
         'batch_label:{batch_label}, batch_unlabel:{batch_unlabel}'.format(
             local_module=args.local_module,
             dataset=args.dataset,
-            lr_local_training=args.lr_local_training,
             num_classes=args.num_classes,
             num_labeled=args.num_labeled,
             alpha=alpha,
@@ -188,7 +187,13 @@ def fixmatch(args):
 
     total_clients = list(range(args.num_clients))
 
-    indices2data_labeled = Indices2Dataset_labeled(data_local_training)
+    # 根据 local_module 选择合适的 Dataset 类
+    # InterLUDE 需要双增强，其他算法使用单增强
+    if args.local_module in ['InterLUDE', 'interlude']:
+        indices2data_labeled = Indices2Dataset_labeled_dual_augment(data_local_training)
+    else:
+        indices2data_labeled = Indices2Dataset_labeled(data_local_training)
+    
     indices2data_unlabeled = Indices2Dataset_unlabeled_fixmatch(data_local_training)
 
     fedavg_acc = []

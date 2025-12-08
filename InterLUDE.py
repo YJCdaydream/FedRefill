@@ -45,16 +45,16 @@ class Local(object):
         shape_rest = labeled.shape[1:]
         
         # Reshape labeled to [B, 1, ...]
-        l_reshaped = labeled.view(B, 1, *shape_rest)
+        l_reshaped = labeled.view(B, 1, *shape_rest) # 变成b*1的二维形状
         
         # Reshape unlabeled to [B, mu, ...]
-        u_reshaped = unlabeled.view(B, mu, *shape_rest)
+        u_reshaped = unlabeled.view(B, mu, *shape_rest) # 变成b*mu的二维形状
         
         # Concatenate: [B, 1+mu, ...]
-        combined = torch.cat([l_reshaped, u_reshaped], dim=1)
+        combined = torch.cat([l_reshaped, u_reshaped], dim=1)   # 连接成 b*(1+mu)
         
         # Flatten: [B*(1+mu), ...]
-        return combined.view(-1, *shape_rest)
+        return combined.view(-1, *shape_rest)   # 自动展成一维
 
     def deinterleave_batch(self, combined, B, mu):
         """
@@ -75,7 +75,7 @@ class Local(object):
         由于 Batch 是穿插排列的，这保证了有标签和无标签特征的混合。
         """
         # torch.roll 实现循环移位
-        shifted = torch.roll(embeddings, shifts=1, dims=0)
+        shifted = torch.roll(embeddings, shifts=1, dims=0)      # 向下循环移位一位
         return (1.0 - self.alpha) * embeddings + self.alpha * shifted
 
     def fixmatch_train(self, args, data_client_labeled, data_client_unlabeled, global_params, r):
@@ -113,10 +113,10 @@ class Local(object):
 
             for epoch in range(local_iter):
                 try:
-                    inputs_x, targets_x = next(labeled_iter)
+                    inputs_x_w, inputs_x_s, targets_x = next(labeled_iter)
                 except StopIteration:
                     labeled_iter = iter(self.labeled_trainloader)
-                    inputs_x, targets_x = next(labeled_iter)
+                    inputs_x_w, inputs_x_s, targets_x = next(labeled_iter)
 
                 try:
                     inputs_u_w, inputs_u_s, _ = next(unlabeled_iter)
@@ -124,25 +124,20 @@ class Local(object):
                     unlabeled_iter = iter(self.unlabeled_trainloader)
                     inputs_u_w, inputs_u_s, _ = next(unlabeled_iter)
 
-                B = inputs_x.size(0)
+                B = inputs_x_w.size(0)
                 mu = args.mu
 
                 # Move to GPU
-                inputs_x = inputs_x.cuda(args.gpu_id)
+                inputs_x_w = inputs_x_w.cuda(args.gpu_id)
+                inputs_x_s = inputs_x_s.cuda(args.gpu_id)
                 inputs_u_w = inputs_u_w.cuda(args.gpu_id)
                 inputs_u_s = inputs_u_s.cuda(args.gpu_id)
                 targets_x = targets_x.cuda(args.gpu_id)
 
                 # =============================================================
                 # 1. 构造 Interdigitated Batch (弱增强组 & 强增强组)
-                # InterLUDE 要求有标签数据也有弱强两种增强 [cite: 87]
-                # 由于 Dataset 只返回了一个 inputs_x (通常是弱增强)，
-                # 这里我们假设 inputs_x_w = inputs_x。
-                # 对于 inputs_x_s (有标签强增强)，理想情况应在 Dataset 中应用 RandAugment。
-                # 为保持代码运行，这里暂时复用 inputs_x，但标记应使用强增强。
+                # 有标签数据的弱增强和强增强已在 Dataset 中完成
                 # =============================================================
-                inputs_x_w = inputs_x
-                inputs_x_s = inputs_x.clone() # 在实际应用中应应用强增强变换
 
                 # 构造穿插批次: [L, U, U...], [L, U, U...]
                 batch_w = self.interleave_batch(inputs_x_w, inputs_u_w, B, mu)
