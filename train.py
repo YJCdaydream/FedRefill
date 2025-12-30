@@ -93,7 +93,7 @@ def fixmatch(args):
     elif args.dataset == 'CINIC10':
         args.num_classes = 10
         args.num_labeled = 900
-        args.num_rounds = 400
+        args.num_rounds = 1000
         transform_test = transforms.Compose([
             transforms.ToTensor(),
             transforms.Normalize((0.4789, 0.4723, 0.4305),
@@ -114,7 +114,8 @@ def fixmatch(args):
         exit(1)
 
     print(
-        'dataset:{local_module}\n'
+        'local_module:{local_module}\n'
+        'lr:{lr_local_training}\n'
         'dataset:{dataset}\n'
         'num_classes:{num_classes}\n'
         'num_labeled:{num_labeled}\n'
@@ -123,6 +124,7 @@ def fixmatch(args):
         'num_rounds:{num_rounds}\n'
         'batch_label:{batch_label}, batch_unlabel:{batch_unlabel}'.format(
             local_module=args.local_module,
+            lr_local_training=args.lr_local_training,
             dataset=args.dataset,
             num_classes=args.num_classes,
             num_labeled=args.num_labeled,
@@ -188,8 +190,8 @@ def fixmatch(args):
     total_clients = list(range(args.num_clients))
 
     # 根据 local_module 选择合适的 Dataset 类
-    # InterLUDE 需要双增强，其他算法使用单增强
-    if args.local_module in ['InterLUDE', 'interlude']:
+    # InterLUDE 系列需要双增强，其他算法使用单增强
+    if args.local_module not in ['sage', 'fixmatch']:
         indices2data_labeled = Indices2Dataset_labeled_dual_augment(data_local_training)
     else:
         indices2data_labeled = Indices2Dataset_labeled(data_local_training)
@@ -200,6 +202,31 @@ def fixmatch(args):
 
     # ========== 联邦训练 ==========
     for r in tqdm(range(1, args.num_rounds + 1), desc='Server'):
+
+        # =========================================================================
+        # [Trick] 动态衰减 Fusion Strength (Alpha Annealing)
+        # 针对 InterLUDE3point，在后期降低噪声以解决乏力问题
+        # =========================================================================
+        # if args.local_module in  ['InterLUDE', 'interlude', 'InterLUDE3point', 'Inter_wise_soft']:
+        #     # 策略：前1000轮从 0.1 线性衰减到 0.01，之后保持 0.01
+        #     decay_steps = 1000
+        #     initial_alpha = 0.1
+        #     min_alpha = 0.01
+            
+        #     if r <= decay_steps:
+        #         current_alpha = initial_alpha * (1 - r / decay_steps)
+        #         current_alpha = max(min_alpha, current_alpha)
+        #     else:
+        #         current_alpha = min_alpha
+            
+        #     # 直接更新本地模型实例的属性，确保当次训练生效
+        #     if hasattr(local_model, 'alpha_fusion'):
+        #         local_model.alpha_fusion = current_alpha
+            
+            # (可选) 打印一下 alpha 值确认衰减生效
+            # if r % 100 == 0:
+            #     print(f"\n[Round {r}] Dynamic Fusion Strength: {current_alpha:.4f}")
+        # =========================================================================
 
         dict_global_params = global_model.download_params()
 
@@ -220,13 +247,14 @@ def fixmatch(args):
             list_nums_local_data.append(
                 len(data_client_labeled) + len(data_client_unlabeled)
             )
-
+            
             local_params = local_model.fixmatch_train(
                 args,
                 data_client_labeled,
                 data_client_unlabeled,
                 copy.deepcopy(dict_global_params),
                 r
+                # current_alpha
             )
             list_dicts_local_params.append(copy.deepcopy(local_params))
 
@@ -239,7 +267,10 @@ def fixmatch(args):
         )
         fedavg_acc.append(global_acc)
 
-        print(f'round {r} accuracy:{global_acc}')
+        # 同时使用 logging 和 print 确保输出
+        acc_msg = f' round {r} accuracy: {global_acc:.4f}'
+        # logging.info(acc_msg)
+        print(acc_msg, flush=True)  # flush=True 立即刷新输出缓冲区
 
         result_dir = f'./results/{args.dataset}'
         os.makedirs(result_dir, exist_ok=True)
